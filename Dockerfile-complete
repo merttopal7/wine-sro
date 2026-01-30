@@ -1,0 +1,95 @@
+FROM ubuntu:focal
+
+ENV HOME=/root \
+    DEBIAN_FRONTEND=noninteractive \
+    LC_ALL=C.UTF-8 \
+    LANG=en_US.UTF-8 \
+    LANGUAGE=en_US.UTF-8 \
+    WINEDLLOVERRIDES="mscoree,mshtml=" \
+    WINEARCH=win64 \
+    DISPLAY=:1 \
+    WINEPREFIX=/root/.wine
+
+# Tüm gerekli paketleri tek seferde kur
+RUN dpkg --add-architecture i386 && \
+    apt-get update && \
+    apt-get install -y wget gnupg2 software-properties-common && \
+    wget -O - https://dl.winehq.org/wine-builds/winehq.key | apt-key add - && \
+    echo 'deb https://dl.winehq.org/wine-builds/ubuntu/ focal main' > /etc/apt/sources.list.d/winehq.list && \
+    apt-get update && \
+    apt-get install -y --install-recommends \
+        winehq-stable \
+        xvfb \
+        x11vnc \
+        xfce4 \
+        xfce4-terminal \
+        dbus-x11 \
+        supervisor \
+        cabextract \
+        winbind \
+        unixodbc \
+        unixodbc-dev \
+        tdsodbc \
+        freetds-bin \
+        freetds-common \
+        netcat-openbsd \
+        net-tools \
+        iputils-ping \
+        vim \
+        git \
+        python3 \
+        python3-numpy \
+        p7zip-full \
+        curl && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Winetricks
+RUN wget -O /usr/local/bin/winetricks https://raw.githubusercontent.com/Winetricks/winetricks/master/src/winetricks && \
+    chmod +x /usr/local/bin/winetricks
+
+# noVNC
+RUN git clone --depth 1 https://github.com/novnc/noVNC.git /opt/noVNC && \
+    git clone --depth 1 https://github.com/novnc/websockify /opt/noVNC/utils/websockify && \
+    ln -s /opt/noVNC/vnc.html /opt/noVNC/index.html
+
+# FreeTDS ODBC configuration
+RUN echo "[global]\n\
+tds version = 8.0\n\
+client charset = UTF-8\n\
+\n\
+[SQLEXPRESS]\n\
+host = mssql\n\
+port = 1433\n\
+tds version = 8.0" > /etc/freetds/freetds.conf && \
+    echo "[SQL Server]\n\
+Description = MSSQL Server\n\
+Driver = /usr/lib/x86_64-linux-gnu/odbc/libtdsodbc.so\n\
+Setup = /usr/lib/x86_64-linux-gnu/odbc/libtdsS.so\n\
+UsageCount = 1" > /etc/odbcinst.ini
+
+# VNC password
+RUN mkdir -p /root/.vnc && \
+    x11vnc -storepasswd wine /root/.vnc/passwd
+
+# Supervisor configuration
+RUN mkdir -p /var/log/supervisor
+COPY supervisord-final.conf /etc/supervisor/conf.d/supervisord.conf
+
+# Wine initialization and Windows components installation script
+COPY setup-wine.sh /tmp/
+RUN chmod +x /tmp/setup-wine.sh
+
+# Windows features check script
+COPY check-features.sh /tmp/
+RUN chmod +x /tmp/check-features.sh
+
+# Entrypoint script
+COPY entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+WORKDIR /root
+
+EXPOSE 5900 6080
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

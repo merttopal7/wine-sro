@@ -1,0 +1,86 @@
+version: '3.8'
+
+services:
+  # MSSQL Server
+  mssql:
+    image: mcr.microsoft.com/mssql/server:2019-latest
+    container_name: sro-mssql
+    hostname: mssql
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=Sro@Pass123456
+      - MSSQL_PID=Developer
+      - MSSQL_TCP_PORT=1433
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+      - ./db-init:/docker-entrypoint-initdb.d
+    networks:
+      sro-network:
+        ipv4_address: 172.20.0.10
+    restart: unless-stopped
+    healthcheck:
+      test: /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "Sro@Pass123456" -C -Q "SELECT 1" || exit 1
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 30s
+
+  # Silkroad Server with Wine + ODBC + .NET
+  sro-server:
+    build:
+      context: .
+      dockerfile: Dockerfile-complete
+    container_name: sro-server
+    hostname: sro-server
+    ports:
+      - "5900:5900"   # VNC
+      - "6080:6080"   # Web VNC
+      - "15779:15779" # SRO Gateway
+      - "15882:15882" # SRO Agent
+      - "15884:15884" # SRO Download
+      - "15885:15885" # SRO Farm
+    environment:
+      - DISPLAY=:1
+      - WINEARCH=win64
+      - WINEPREFIX=/root/.wine
+    volumes:
+      - wine-data:/root/.wine
+      - ./SilkroadServer:/root/SilkroadServer
+      - ./configs:/root/configs
+    networks:
+      sro-network:
+        ipv4_address: 172.20.0.20
+    depends_on:
+      mssql:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    shm_size: '2gb'
+
+  # CloudBeaver - Database Management UI
+  cloudbeaver:
+    image: dbeaver/cloudbeaver:latest
+    container_name: cloudbeaver
+    ports:
+      - "8978:8978"
+    volumes:
+      - cloudbeaver-data:/opt/cloudbeaver/workspace
+    networks:
+      sro-network:
+        ipv4_address: 172.20.0.30
+    restart: unless-stopped
+
+volumes:
+  wine-data:
+  mssql-data:
+  cloudbeaver-data:
+
+networks:
+  sro-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
